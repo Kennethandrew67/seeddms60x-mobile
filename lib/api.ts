@@ -20,110 +20,98 @@ http.interceptors.request.use(async (config) => {
 });
 
 /**
- * Step 1: POST username/password. Possible outcomes:
- *   - Server returns 302 with Set-Cookie → 2FA disabled, we have a session.
- *   - Server returns 302 to /out/out.TwoFactorChallenge.php?token=JWT → 2FA
- *     required; caller must show OTP screen and call verifyTotp(jwt, code).
- *   - Anything else → error.
+ * Step 1: POST username/password with format=json. The backend responds with
+ * one of three shapes:
+ *   {status:"ok",      token, user}       → done, persisted via saveSession()
+ *   {status:"needs2fa",jwt, hasSecret}    → caller routes to 2FA screen
+ *   {status:"error",   message}           → throw
  */
 export type LoginResult =
   | { kind: "session"; user: StoredUser }
-  | { kind: "needs2fa"; jwt: string };
+  | { kind: "needs2fa"; jwt: string; hasSecret: boolean };
 
 export async function login(loginName: string, password: string): Promise<LoginResult> {
   const params = new URLSearchParams();
   params.append("login", loginName);
   params.append("pwd", password);
+  params.append("format", "json");
 
   const res = await http.post("/op/op.Login.php", params.toString(), {
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    maxRedirects: 0,
-    validateStatus: (s) => s === 302 || s === 200,
+    validateStatus: () => true,
   });
 
-  // 2FA branch — server redirects to TwoFactorChallenge with a JWT
-  const location = res.headers["location"] as string | undefined;
-  if (location && location.includes("TwoFactorChallenge.php")) {
-    const m = location.match(/[?&]token=([^&]+)/);
-    if (!m) throw new Error("2FA redirect tanpa token — server response tidak terduga.");
-    const jwt = decodeURIComponent(m[1]);
-    return { kind: "needs2fa", jwt };
-  }
+  const body = res.data as
+    | { status: "ok"; token: string; user: StoredUser }
+    | { status: "needs2fa"; jwt: string; hasSecret: boolean }
+    | { status: "error"; message: string }
+    | undefined;
 
-  // Plain login (no 2FA) — extract Set-Cookie
-  const token = extractSessionCookie(res.headers["set-cookie"]);
-  if (!token) {
-    throw new Error("Login gagal — username/password salah atau server tidak mengirim sesi.");
+  if (!body || typeof body !== "object") {
+    throw new Error(`Login gagal (HTTP ${res.status}).`);
   }
-  const profile = await fetchProfileWithToken(token);
-  await saveSession(token, profile);
-  return { kind: "session", user: profile };
+  if (body.status === "error") {
+    throw new Error(body.message || "Login gagal.");
+  }
+  if (body.status === "needs2fa") {
+    return { kind: "needs2fa", jwt: body.jwt, hasSecret: body.hasSecret };
+  }
+  if (body.status === "ok") {
+    const u: StoredUser = {
+      id: Number(body.user.id),
+      login: String(body.user.login),
+      fullName: String(body.user.fullName),
+      isAdmin: Boolean(body.user.isAdmin),
+    };
+    await saveSession(body.token, u);
+    return { kind: "session", user: u };
+  }
+  throw new Error("Login gagal — server response tidak terduga.");
 }
 
 /**
- * Step 2 (only when needs2fa): POST the OTP code + JWT to TwoFactorChallenge.
+ * Step 2 (only when needs2fa): POST OTP + JWT to TwoFactorChallenge.
  * Returns the session user on success.
  */
 export async function verifyTotp(jwt: string, code: string): Promise<StoredUser> {
   const params = new URLSearchParams();
   params.append("token", jwt);
   params.append("twofactauth", code.trim());
+  params.append("format", "json");
 
   const res = await axios.post(`${apiBase}/op/op.TwoFactorChallenge.php`, params.toString(), {
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    maxRedirects: 0,
     validateStatus: () => true,
   });
 
-  if (res.status !== 302) {
+  const body = res.data as
+    | { status: "ok"; token: string; user: StoredUser }
+    | { status: "retry"; message: string; jwt: string }
+    | { status: "error"; message: string }
+    | undefined;
+
+  if (!body || typeof body !== "object") {
     throw new Error(`Verifikasi 2FA gagal (HTTP ${res.status}).`);
   }
-  const location = res.headers["location"] as string | undefined;
-  if (location && location.includes("out.Login.php")) {
-    // Server bounced us back to login → code rejected
-    throw new Error("Kode OTP salah. Coba lagi.");
+  if (body.status === "error" || body.status === "retry") {
+    throw new Error(body.message || "Kode OTP salah.");
   }
-  if (location && location.includes("TwoFactorChallenge.php")) {
-    throw new Error("Kode OTP salah / kadaluwarsa. Coba lagi.");
+  if (body.status === "ok") {
+    const u: StoredUser = {
+      id: Number(body.user.id),
+      login: String(body.user.login),
+      fullName: String(body.user.fullName),
+      isAdmin: Boolean(body.user.isAdmin),
+    };
+    await saveSession(body.token, u);
+    return u;
   }
-  const token = extractSessionCookie(res.headers["set-cookie"]);
-  if (!token) {
-    throw new Error("2FA berhasil tapi tidak menerima cookie sesi.");
-  }
-  const profile = await fetchProfileWithToken(token);
-  await saveSession(token, profile);
-  return profile;
-}
-
-function extractSessionCookie(setCookie: unknown): string | null {
-  if (!Array.isArray(setCookie)) return null;
-  const c = setCookie
-    .map((s: string) => s.split(";")[0])
-    .find((s: string) => s.startsWith("mydms_session="));
-  return c ? c.replace("mydms_session=", "") : null;
-}
-
-async function fetchProfileWithToken(token: string): Promise<StoredUser> {
-  const res = await axios.get(`${apiBase}/restapi/account`, {
-    headers: { Cookie: `mydms_session=${token}` },
-    validateStatus: () => true,
-  });
-  if (res.status !== 200 || !res.data) {
-    // Fall back to minimal info — we still have a session, just no profile JSON.
-    return { id: 0, login: "user", fullName: "Logged in", isAdmin: false };
-  }
-  const u = res.data;
-  return {
-    id: Number(u.id ?? 0),
-    login: String(u.login ?? "user"),
-    fullName: String(u.fullName ?? u.login ?? "User"),
-    isAdmin: Boolean(u.isAdmin ?? u.role === 1),
-  };
+  throw new Error("2FA berhasil tapi response tidak terduga.");
 }
 
 export async function logout(): Promise<void> {
   try {
-    await http.get("/op/op.Logout.php", { maxRedirects: 0, validateStatus: () => true });
+    await http.get("/op/op.Logout.php", { validateStatus: () => true });
   } catch { /* best-effort */ }
   await clearSession();
 }
