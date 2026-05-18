@@ -1,17 +1,13 @@
-import axios, { AxiosInstance, AxiosResponse } from "axios";
+import axios, { AxiosInstance } from "axios";
 import Constants from "expo-constants";
 import { loadSession, saveSession, clearSession, StoredUser } from "./auth";
 
 const apiBase = (Constants.expoConfig?.extra?.apiBase as string) || "https://eo.mantap.val.id";
 
-/**
- * Axios client preconfigured to talk to the SeedDMS instance.
- * Sends the persisted session cookie on every request.
- */
 const http: AxiosInstance = axios.create({
   baseURL: apiBase,
   timeout: 20_000,
-  withCredentials: false, // we manage the cookie ourselves
+  withCredentials: false,
 });
 
 http.interceptors.request.use(async (config) => {
@@ -24,38 +20,87 @@ http.interceptors.request.use(async (config) => {
 });
 
 /**
- * POST to op.Login.php with login + pwd. SeedDMS responds 302 with a
- * Set-Cookie header carrying the new session id. We extract it and
- * persist via saveSession().
+ * Step 1: POST username/password. Possible outcomes:
+ *   - Server returns 302 with Set-Cookie → 2FA disabled, we have a session.
+ *   - Server returns 302 to /out/out.TwoFactorChallenge.php?token=JWT → 2FA
+ *     required; caller must show OTP screen and call verifyTotp(jwt, code).
+ *   - Anything else → error.
  */
-export async function login(loginName: string, password: string): Promise<StoredUser> {
+export type LoginResult =
+  | { kind: "session"; user: StoredUser }
+  | { kind: "needs2fa"; jwt: string };
+
+export async function login(loginName: string, password: string): Promise<LoginResult> {
   const params = new URLSearchParams();
   params.append("login", loginName);
   params.append("pwd", password);
 
-  // Don't follow redirects — we need to grab the Set-Cookie header.
   const res = await http.post("/op/op.Login.php", params.toString(), {
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     maxRedirects: 0,
     validateStatus: (s) => s === 302 || s === 200,
   });
 
-  const setCookie = res.headers["set-cookie"];
-  if (!setCookie || !Array.isArray(setCookie)) {
-    throw new Error("Login gagal — server tidak mengirim cookie sesi.");
+  // 2FA branch — server redirects to TwoFactorChallenge with a JWT
+  const location = res.headers["location"] as string | undefined;
+  if (location && location.includes("TwoFactorChallenge.php")) {
+    const m = location.match(/[?&]token=([^&]+)/);
+    if (!m) throw new Error("2FA redirect tanpa token — server response tidak terduga.");
+    const jwt = decodeURIComponent(m[1]);
+    return { kind: "needs2fa", jwt };
   }
-  const sessionCookie = setCookie
-    .map((c) => c.split(";")[0])
-    .find((c) => c.startsWith("mydms_session="));
-  if (!sessionCookie) {
-    throw new Error("Login gagal — username/password salah.");
-  }
-  const token = sessionCookie.replace("mydms_session=", "");
 
-  // Fetch profile via /restapi/account so we know who we are.
+  // Plain login (no 2FA) — extract Set-Cookie
+  const token = extractSessionCookie(res.headers["set-cookie"]);
+  if (!token) {
+    throw new Error("Login gagal — username/password salah atau server tidak mengirim sesi.");
+  }
+  const profile = await fetchProfileWithToken(token);
+  await saveSession(token, profile);
+  return { kind: "session", user: profile };
+}
+
+/**
+ * Step 2 (only when needs2fa): POST the OTP code + JWT to TwoFactorChallenge.
+ * Returns the session user on success.
+ */
+export async function verifyTotp(jwt: string, code: string): Promise<StoredUser> {
+  const params = new URLSearchParams();
+  params.append("token", jwt);
+  params.append("twofactauth", code.trim());
+
+  const res = await axios.post(`${apiBase}/op/op.TwoFactorChallenge.php`, params.toString(), {
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    maxRedirects: 0,
+    validateStatus: () => true,
+  });
+
+  if (res.status !== 302) {
+    throw new Error(`Verifikasi 2FA gagal (HTTP ${res.status}).`);
+  }
+  const location = res.headers["location"] as string | undefined;
+  if (location && location.includes("out.Login.php")) {
+    // Server bounced us back to login → code rejected
+    throw new Error("Kode OTP salah. Coba lagi.");
+  }
+  if (location && location.includes("TwoFactorChallenge.php")) {
+    throw new Error("Kode OTP salah / kadaluwarsa. Coba lagi.");
+  }
+  const token = extractSessionCookie(res.headers["set-cookie"]);
+  if (!token) {
+    throw new Error("2FA berhasil tapi tidak menerima cookie sesi.");
+  }
   const profile = await fetchProfileWithToken(token);
   await saveSession(token, profile);
   return profile;
+}
+
+function extractSessionCookie(setCookie: unknown): string | null {
+  if (!Array.isArray(setCookie)) return null;
+  const c = setCookie
+    .map((s: string) => s.split(";")[0])
+    .find((s: string) => s.startsWith("mydms_session="));
+  return c ? c.replace("mydms_session=", "") : null;
 }
 
 async function fetchProfileWithToken(token: string): Promise<StoredUser> {
@@ -64,13 +109,14 @@ async function fetchProfileWithToken(token: string): Promise<StoredUser> {
     validateStatus: () => true,
   });
   if (res.status !== 200 || !res.data) {
-    throw new Error("Tidak bisa membaca profil user setelah login.");
+    // Fall back to minimal info — we still have a session, just no profile JSON.
+    return { id: 0, login: "user", fullName: "Logged in", isAdmin: false };
   }
   const u = res.data;
   return {
-    id: Number(u.id),
-    login: String(u.login),
-    fullName: String(u.fullName ?? u.login),
+    id: Number(u.id ?? 0),
+    login: String(u.login ?? "user"),
+    fullName: String(u.fullName ?? u.login ?? "User"),
     isAdmin: Boolean(u.isAdmin ?? u.role === 1),
   };
 }
@@ -78,13 +124,11 @@ async function fetchProfileWithToken(token: string): Promise<StoredUser> {
 export async function logout(): Promise<void> {
   try {
     await http.get("/op/op.Logout.php", { maxRedirects: 0, validateStatus: () => true });
-  } catch {
-    // best-effort
-  }
+  } catch { /* best-effort */ }
   await clearSession();
 }
 
-// ===== Letter endpoints (use REST API) =====
+// ===== Letter endpoints =====
 
 export type LetterListItem = {
   id: number;
@@ -97,14 +141,11 @@ export type LetterListItem = {
 };
 
 export async function fetchInbox(): Promise<LetterListItem[]> {
-  // SeedDMS doesn't expose /restapi/letters; we hit the existing
-  // out.LetterInbox.php?action=json fallback. If that doesn't exist,
-  // see README — you'll need to expose an inbox JSON endpoint.
   const res = await http.get<LetterListItem[]>("/out/out.LetterInbox.php?format=json", {
     validateStatus: () => true,
   });
   if (res.status !== 200) {
-    throw new Error(`Inbox fetch failed (HTTP ${res.status}). See README §API endpoints.`);
+    throw new Error(`Inbox fetch failed (HTTP ${res.status}). Backend belum expose format=json.`);
   }
   return Array.isArray(res.data) ? res.data : [];
 }
@@ -125,11 +166,6 @@ export async function fetchLetterDetail(cid: number): Promise<LetterDetail> {
   return res.data;
 }
 
-/**
- * URL for the inline preview iframe — mobile WebView loads this so we
- * reuse the server-side MIME-aware preview (PDF, Office→PDF, HTML).
- * Includes the session cookie via the WebView's source.headers.
- */
 export function previewUrl(cid: number): string {
   return `${apiBase}/out/out.LetterPreview.php?cid=${cid}`;
 }

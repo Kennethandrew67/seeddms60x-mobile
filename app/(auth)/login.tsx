@@ -31,8 +31,12 @@ export default function LoginScreen() {
     }
     setBusy(true);
     try {
-      await login(loginName.trim(), password);
-      router.replace("/(tabs)");
+      const result = await login(loginName.trim(), password);
+      if (result.kind === "needs2fa") {
+        router.replace({ pathname: "/(auth)/2fa", params: { jwt: result.jwt } });
+      } else {
+        router.replace("/(tabs)");
+      }
     } catch (e: any) {
       setError(e?.message ?? "Login gagal.");
     } finally {
