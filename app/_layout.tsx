@@ -10,13 +10,22 @@ export default function RootLayout() {
   const [hydrated, setHydrated] = useState(false);
   const [authed, setAuthed] = useState(false);
 
+  /**
+   * Re-read the session on every navigation segment change. Without this,
+   * `authed` is stuck at the value from initial mount — so after login/2fa
+   * persists a new session, the gate below sees stale `authed=false` and
+   * bounces the user back to /login forever.
+   */
   useEffect(() => {
+    let cancelled = false;
     (async () => {
       const sess = await loadSession();
+      if (cancelled) return;
       setAuthed(!!sess);
       setHydrated(true);
     })();
-  }, []);
+    return () => { cancelled = true; };
+  }, [segments]);
 
   useEffect(() => {
     if (!hydrated) return;
