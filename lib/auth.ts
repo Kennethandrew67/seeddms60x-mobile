@@ -1,13 +1,12 @@
+import { Platform } from "react-native";
 import * as SecureStore from "expo-secure-store";
 
 /**
  * SeedDMS uses a PHP session cookie (mydms_session) as the auth token.
  * After op.Login.php returns Set-Cookie, we extract that cookie value
- * and persist it in the OS keychain via expo-secure-store. All API
- * calls then send it back as Cookie header.
- *
- * We could move to a Bearer JWT pattern later (the restapi/ endpoints
- * already support it) — see lib/api.ts.
+ * and persist it. On native we use the OS keychain via expo-secure-store;
+ * on web we fall back to localStorage (SecureStore isn't implemented
+ * for web).
  */
 const KEY_TOKEN = "eo_session_cookie";
 const KEY_USER  = "eo_session_user";
@@ -19,14 +18,39 @@ export type StoredUser = {
   isAdmin: boolean;
 };
 
+const isWeb = Platform.OS === "web";
+
+async function storageSet(key: string, value: string): Promise<void> {
+  if (isWeb) {
+    try { window.localStorage.setItem(key, value); } catch {}
+  } else {
+    await SecureStore.setItemAsync(key, value);
+  }
+}
+
+async function storageGet(key: string): Promise<string | null> {
+  if (isWeb) {
+    try { return window.localStorage.getItem(key); } catch { return null; }
+  }
+  return SecureStore.getItemAsync(key);
+}
+
+async function storageDelete(key: string): Promise<void> {
+  if (isWeb) {
+    try { window.localStorage.removeItem(key); } catch {}
+  } else {
+    await SecureStore.deleteItemAsync(key);
+  }
+}
+
 export async function saveSession(token: string, user: StoredUser): Promise<void> {
-  await SecureStore.setItemAsync(KEY_TOKEN, token);
-  await SecureStore.setItemAsync(KEY_USER, JSON.stringify(user));
+  await storageSet(KEY_TOKEN, token);
+  await storageSet(KEY_USER, JSON.stringify(user));
 }
 
 export async function loadSession(): Promise<{ token: string; user: StoredUser } | null> {
-  const token = await SecureStore.getItemAsync(KEY_TOKEN);
-  const userJson = await SecureStore.getItemAsync(KEY_USER);
+  const token = await storageGet(KEY_TOKEN);
+  const userJson = await storageGet(KEY_USER);
   if (!token || !userJson) return null;
   try {
     return { token, user: JSON.parse(userJson) as StoredUser };
@@ -36,6 +60,6 @@ export async function loadSession(): Promise<{ token: string; user: StoredUser }
 }
 
 export async function clearSession(): Promise<void> {
-  await SecureStore.deleteItemAsync(KEY_TOKEN);
-  await SecureStore.deleteItemAsync(KEY_USER);
+  await storageDelete(KEY_TOKEN);
+  await storageDelete(KEY_USER);
 }
