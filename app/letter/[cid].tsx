@@ -10,17 +10,23 @@ import { loadSession } from "../../lib/auth";
 import { theme } from "../../lib/theme";
 import ActionSheet, { ActionKind } from "../../components/ActionSheet";
 
-const STATUS_COLOR: Record<string, string> = {
-  DRAFT: "#9ca3af", INTAKE: theme.color.info, IN_REVIEW: theme.color.warning,
-  APPROVED: theme.color.success, IN_PROGRESS: theme.color.primary,
-  COMPLETED: theme.color.success, REJECTED: theme.color.danger,
-  REVISION: theme.color.warning, ARCHIVED: theme.color.textMuted,
+const STATUS_COLOR: Record<string, { bg: string; fg: string }> = {
+  DRAFT:       { bg: "#f3f4f6", fg: "#6b7280" },
+  INTAKE:      { bg: "#ecfeff", fg: "#0891b2" },
+  IN_REVIEW:   { bg: theme.color.warning50, fg: theme.color.warning700 },
+  APPROVED:    { bg: theme.color.success50, fg: theme.color.success700 },
+  IN_PROGRESS: { bg: theme.color.primary50, fg: theme.color.primary },
+  COMPLETED:   { bg: theme.color.success50, fg: theme.color.success700 },
+  REJECTED:    { bg: theme.color.danger50, fg: theme.color.danger },
+  REVISION:    { bg: theme.color.warning50, fg: theme.color.warning700 },
+  ARCHIVED:    { bg: "#f3f4f6", fg: theme.color.textMuted },
 };
 
 const ACTION_LABEL: Record<ActionKind, { icon: string; label: string; color: string }> = {
   APPROVE:   { icon: "✓", label: "Approve",   color: theme.color.success },
   REJECT:    { icon: "✕", label: "Reject",    color: theme.color.danger },
   DISPOSE:   { icon: "→", label: "Disposisi", color: theme.color.primary },
+  FORWARD:   { icon: "↗", label: "Forward",   color: theme.color.info },
   COMPLETE:  { icon: "★", label: "Selesai",   color: theme.color.success },
   MARK_READ: { icon: "👁", label: "Sudah Baca", color: theme.color.info },
 };
@@ -68,6 +74,7 @@ export default function LetterDetailScreen() {
   if (error) {
     return (
       <SafeAreaView style={[styles.center, { backgroundColor: theme.color.bg }]}>
+        <Text style={styles.errorIcon}>⚠</Text>
         <Text style={styles.errorTitle}>Gagal Memuat</Text>
         <Text style={styles.errorBody}>{error}</Text>
       </SafeAreaView>
@@ -85,88 +92,137 @@ export default function LetterDetailScreen() {
   if (item.actions.approve)   actionList.push("APPROVE");
   if (item.actions.reject)    actionList.push("REJECT");
   if (item.actions.dispose)   actionList.push("DISPOSE");
+  if (item.actions.forward)   actionList.push("FORWARD");
   if (item.actions.complete)  actionList.push("COMPLETE");
   if (item.actions.mark_read) actionList.push("MARK_READ");
 
+  const statusStyle = STATUS_COLOR[item.status] ?? { bg: "#f3f4f6", fg: theme.color.textMuted };
+
   return (
     <View style={styles.container}>
-      <ScrollView contentContainerStyle={{ paddingBottom: 100 }}>
-        {/* Header card */}
-        <View style={styles.headerCard}>
-          <Text style={styles.agenda}>{item.agenda_no}</Text>
+      <ScrollView contentContainerStyle={{ paddingBottom: 120 }} showsVerticalScrollIndicator={false}>
+        {/* Hero card */}
+        <View style={styles.heroCard}>
+          <View style={styles.agendaRow}>
+            <Text style={styles.agenda}>{item.agenda_no}</Text>
+            {item.priority === "URGENT" && (
+              <View style={styles.urgentChip}>
+                <Text style={styles.urgentChipText}>⚡ URGENT</Text>
+              </View>
+            )}
+          </View>
           <Text style={styles.subject}>{item.subject}</Text>
           <View style={styles.chipRow}>
-            <View style={[styles.chip, { backgroundColor: STATUS_COLOR[item.status] || theme.color.textMuted }]}>
-              <Text style={styles.chipText}>{item.status}</Text>
+            <View style={[styles.chip, { backgroundColor: statusStyle.bg }]}>
+              <Text style={[styles.chipText, { color: statusStyle.fg }]}>{item.status}</Text>
             </View>
-            <View style={[styles.chip, { backgroundColor: item.category_color }]}>
-              <Text style={styles.chipText}>{item.category}</Text>
-            </View>
-            <View style={[styles.chip, { backgroundColor: item.type_color }]}>
-              <Text style={styles.chipText}>{item.type}</Text>
-            </View>
-            {item.priority === "URGENT" && (
-              <View style={[styles.chip, { backgroundColor: theme.color.danger }]}>
-                <Text style={styles.chipText}>URGENT</Text>
+            {!!item.category && (
+              <View style={[styles.chip, { backgroundColor: item.category_color + "1A", borderWidth: 1, borderColor: item.category_color + "55" }]}>
+                <Text style={[styles.chipText, { color: item.category_color }]}>{item.category}</Text>
+              </View>
+            )}
+            {!!item.type && (
+              <View style={[styles.chip, { backgroundColor: item.type_color + "1A", borderWidth: 1, borderColor: item.type_color + "55" }]}>
+                <Text style={[styles.chipText, { color: item.type_color }]}>{item.type}</Text>
               </View>
             )}
           </View>
         </View>
 
-        {/* Metadata grid */}
-        <View style={styles.metaCard}>
-          <MetaRow label="Pengirim"  value={item.sender_user_full || item.sender_name || "—"} />
-          <MetaRow label="Unit"      value={item.sender_unit_name || "—"} />
-          <MetaRow label="Tujuan"    value={item.target_user_full || item.target_unit_name || "—"} />
-          <MetaRow label="Tanggal"   value={item.correspondence_date} />
-          {item.my_role && <MetaRow label="Peran Anda" value={item.my_role} highlight />}
-        </View>
-
-        {/* Body excerpt */}
-        {!!item.body_excerpt && (
-          <View style={styles.sectionCard}>
-            <Text style={styles.sectionTitle}>Ringkasan Isi</Text>
-            <Text style={styles.bodyText}>{item.body_excerpt}</Text>
+        {/* Role highlight */}
+        {!!item.my_role && (
+          <View style={styles.roleBanner}>
+            <Text style={styles.roleBannerIcon}>👤</Text>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.roleBannerLabel}>Peran Anda</Text>
+              <Text style={styles.roleBannerValue}>{item.my_role}</Text>
+            </View>
           </View>
         )}
 
-        {/* Preview */}
-        <View style={styles.previewCard}>
-          <Text style={styles.sectionTitle}>Preview Dokumen</Text>
-          {item.document_id ? (
-            <View style={styles.previewFrameWrap}>
-              <WebView
-                source={{ uri: previewUrl(cidNum), headers: previewCookieHeader(token) }}
-                startInLoadingState
-                renderLoading={() => <View style={styles.center}><ActivityIndicator color={theme.color.primary} /></View>}
-                originWhitelist={["*"]}
-                style={styles.previewFrame}
-                mixedContentMode="always"
-              />
+        {/* Metadata card */}
+        <View style={styles.card}>
+          <View style={styles.cardHead}>
+            <Text style={styles.cardHeadIcon}>📋</Text>
+            <Text style={styles.cardHeadText}>Detail Surat</Text>
+          </View>
+          <View style={styles.cardBody}>
+            <MetaRow label="Pengirim"  value={item.sender_user_full || item.sender_name || "—"} />
+            <MetaRow label="Unit"      value={item.sender_unit_name || "—"} />
+            <MetaRow label="Tujuan"    value={item.target_user_full || item.target_unit_name || "—"} />
+            <MetaRow label="Tanggal"   value={item.correspondence_date} />
+            {!!item.reference_no && <MetaRow label="No. Referensi" value={item.reference_no} />}
+          </View>
+        </View>
+
+        {/* Body excerpt — ringkasan isi */}
+        {!!item.body_excerpt && (
+          <View style={styles.card}>
+            <View style={styles.cardHead}>
+              <Text style={styles.cardHeadIcon}>📝</Text>
+              <Text style={styles.cardHeadText}>Ringkasan Isi</Text>
             </View>
-          ) : (
-            <Text style={styles.emptyText}>Belum ada dokumen terlampir.</Text>
-          )}
+            <View style={styles.cardBody}>
+              <Text style={styles.bodyText}>{item.body_excerpt}</Text>
+            </View>
+          </View>
+        )}
+
+        {/* Preview dokumen */}
+        <View style={styles.card}>
+          <View style={styles.cardHead}>
+            <Text style={styles.cardHeadIcon}>📄</Text>
+            <Text style={styles.cardHeadText}>Preview Dokumen</Text>
+          </View>
+          <View style={styles.cardBody}>
+            {item.document_id ? (
+              <View style={styles.previewFrameWrap}>
+                <WebView
+                  source={{ uri: previewUrl(cidNum), headers: previewCookieHeader(token) }}
+                  startInLoadingState
+                  renderLoading={() => <View style={styles.center}><ActivityIndicator color={theme.color.primary} /></View>}
+                  originWhitelist={["*"]}
+                  style={styles.previewFrame}
+                  mixedContentMode="always"
+                />
+              </View>
+            ) : (
+              <Text style={styles.emptyText}>Belum ada dokumen terlampir.</Text>
+            )}
+          </View>
         </View>
 
         {/* History */}
-        <View style={styles.sectionCard}>
-          <Pressable onPress={() => setShowHistory((v) => !v)} style={styles.collapseHead}>
-            <Text style={styles.sectionTitle}>Riwayat Alur ({item.history.length})</Text>
+        <View style={styles.card}>
+          <Pressable onPress={() => setShowHistory((v) => !v)} style={[styles.cardHead, styles.cardHeadClickable]}>
+            <Text style={styles.cardHeadIcon}>🕘</Text>
+            <Text style={styles.cardHeadText}>Riwayat Alur</Text>
+            <View style={styles.historyBadge}>
+              <Text style={styles.historyBadgeText}>{item.history.length}</Text>
+            </View>
             <Text style={styles.collapseChevron}>{showHistory ? "▾" : "▸"}</Text>
           </Pressable>
           {showHistory && (
-            <View style={{ marginTop: 8 }}>
+            <View style={[styles.cardBody, { paddingTop: 4 }]}>
               {item.history.length === 0 && <Text style={styles.emptyText}>Belum ada riwayat.</Text>}
-              {item.history.map((h) => (
+              {item.history.map((h, i) => (
                 <View key={h.id} style={styles.historyRow}>
-                  <View style={styles.historyDot} />
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.historyTitle}>{h.actor_name} · <Text style={{ color: theme.color.primary }}>{h.action}</Text></Text>
+                  <View style={styles.historyDotCol}>
+                    <View style={styles.historyDot} />
+                    {i < item.history.length - 1 && <View style={styles.historyLine} />}
+                  </View>
+                  <View style={{ flex: 1, paddingBottom: 12 }}>
+                    <Text style={styles.historyTitle}>
+                      {h.actor_name} <Text style={{ color: theme.color.primary, fontWeight: "700" }}>· {h.action}</Text>
+                    </Text>
                     <Text style={styles.historyMeta}>
                       {h.from_status} → {h.to_status} · {new Date(h.created_at).toLocaleString("id-ID")}
                     </Text>
-                    {!!h.note && <Text style={styles.historyNote}>“{h.note}”</Text>}
+                    {!!h.note && (
+                      <View style={styles.historyNoteBox}>
+                        <Text style={styles.historyNote}>“{h.note}”</Text>
+                      </View>
+                    )}
                   </View>
                 </View>
               ))}
@@ -178,21 +234,29 @@ export default function LetterDetailScreen() {
       {/* Sticky action bar */}
       {actionList.length > 0 && (
         <SafeAreaView edges={["bottom"]} style={styles.actionBarSafe}>
-          <View style={styles.actionBar}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.actionBar}
+          >
             {actionList.map((a) => {
               const m = ACTION_LABEL[a];
               return (
                 <Pressable
                   key={a}
                   onPress={() => setSheet(a)}
-                  style={({ pressed }) => [styles.actionBtn, { backgroundColor: m.color }, pressed && { opacity: 0.88 }]}
+                  style={({ pressed }) => [
+                    styles.actionBtn,
+                    { backgroundColor: m.color },
+                    pressed && { opacity: 0.85, transform: [{ scale: 0.97 }] },
+                  ]}
                 >
                   <Text style={styles.actionBtnIcon}>{m.icon}</Text>
                   <Text style={styles.actionBtnLabel}>{m.label}</Text>
                 </Pressable>
               );
             })}
-          </View>
+          </ScrollView>
         </SafeAreaView>
       )}
 
@@ -209,13 +273,11 @@ export default function LetterDetailScreen() {
   );
 }
 
-function MetaRow({ label, value, highlight }: { label: string; value: string; highlight?: boolean }) {
+function MetaRow({ label, value }: { label: string; value: string }) {
   return (
     <View style={styles.metaRow}>
       <Text style={styles.metaLabel}>{label}</Text>
-      <Text style={[styles.metaValue, highlight && { color: theme.color.primary, fontWeight: "700" }]} numberOfLines={2}>
-        {value}
-      </Text>
+      <Text style={styles.metaValue} numberOfLines={3}>{value}</Text>
     </View>
   );
 }
@@ -223,43 +285,106 @@ function MetaRow({ label, value, highlight }: { label: string; value: string; hi
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: theme.color.bg },
   center: { flex: 1, alignItems: "center", justifyContent: "center", padding: 20 },
-  errorTitle: { fontSize: 16, fontWeight: "600", color: theme.color.danger, marginBottom: 6 },
-  errorBody: { fontSize: 13, color: theme.color.textMuted, textAlign: "center", padding: 12 },
+  errorIcon: { fontSize: 36, marginBottom: 10 },
+  errorTitle: { fontSize: 16, fontWeight: "700", color: theme.color.danger, marginBottom: 6 },
+  errorBody: { fontSize: 13, color: theme.color.textMuted, textAlign: "center", paddingHorizontal: 24 },
 
-  headerCard: {
-    backgroundColor: "#fff", padding: 16, borderBottomWidth: 1, borderBottomColor: theme.color.border,
+  // Hero
+  heroCard: {
+    backgroundColor: theme.color.surface,
+    paddingHorizontal: 18,
+    paddingTop: 18,
+    paddingBottom: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: theme.color.border,
   },
-  agenda: { fontSize: 11, color: theme.color.textMuted, fontWeight: "600", letterSpacing: 0.3 },
-  subject: { fontSize: 17, fontWeight: "700", color: theme.color.text, marginVertical: 6 },
-  chipRow: { flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap", marginTop: 4 },
-  chip: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: theme.radius.pill },
-  chipText: { color: "#fff", fontSize: 9.5, fontWeight: "700", letterSpacing: 0.4 },
+  agendaRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 8 },
+  agenda: { fontSize: 11, color: theme.color.textMuted, fontWeight: "700", letterSpacing: 1, textTransform: "uppercase" },
+  urgentChip: { backgroundColor: theme.color.danger, paddingHorizontal: 8, paddingVertical: 3, borderRadius: theme.radius.sm },
+  urgentChipText: { color: "#fff", fontSize: 9.5, fontWeight: "800", letterSpacing: 0.5 },
+  subject: { fontSize: 18, fontWeight: "700", color: theme.color.textStrong, lineHeight: 24, marginBottom: 12 },
+  chipRow: { flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" },
+  chip: { paddingHorizontal: 10, paddingVertical: 3, borderRadius: theme.radius.pill },
+  chipText: { fontSize: 10, fontWeight: "700", letterSpacing: 0.5 },
 
-  metaCard: { backgroundColor: "#fff", margin: 12, borderRadius: theme.radius.md, padding: 14, borderWidth: 1, borderColor: theme.color.border },
-  metaRow: { flexDirection: "row", paddingVertical: 4 },
-  metaLabel: { width: 100, fontSize: 12, color: theme.color.textMuted },
-  metaValue: { flex: 1, fontSize: 13, color: theme.color.text },
+  // Role banner
+  roleBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    margin: 14,
+    marginBottom: 0,
+    padding: 12,
+    backgroundColor: theme.color.primary50,
+    borderRadius: theme.radius.md,
+    borderLeftWidth: 4,
+    borderLeftColor: theme.color.primary,
+  },
+  roleBannerIcon: { fontSize: 20 },
+  roleBannerLabel: { fontSize: 10.5, fontWeight: "700", color: theme.color.primary, letterSpacing: 0.5, textTransform: "uppercase" },
+  roleBannerValue: { fontSize: 14, fontWeight: "700", color: theme.color.primary700, marginTop: 2 },
 
-  sectionCard: { backgroundColor: "#fff", marginHorizontal: 12, marginBottom: 12, borderRadius: theme.radius.md, padding: 14, borderWidth: 1, borderColor: theme.color.border },
-  sectionTitle: { fontSize: 13, fontWeight: "600", color: theme.color.text, marginBottom: 6 },
-  bodyText: { fontSize: 13, color: theme.color.text, lineHeight: 20 },
-  emptyText: { fontSize: 13, color: theme.color.textMuted, fontStyle: "italic" },
+  // Card
+  card: {
+    backgroundColor: theme.color.surface,
+    marginHorizontal: 14,
+    marginTop: 14,
+    borderRadius: theme.radius.lg,
+    borderWidth: 1,
+    borderColor: theme.color.border,
+    overflow: "hidden",
+    ...theme.shadow.sm,
+  },
+  cardHead: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    backgroundColor: theme.color.bgSubtle,
+    borderBottomWidth: 1,
+    borderBottomColor: theme.color.borderSoft,
+  },
+  cardHeadClickable: { paddingVertical: 14 },
+  cardHeadIcon: { fontSize: 14 },
+  cardHeadText: { flex: 1, fontSize: 12, fontWeight: "700", color: theme.color.textBody, letterSpacing: 0.6, textTransform: "uppercase" },
+  cardBody: { padding: 14 },
 
-  previewCard: { backgroundColor: "#fff", marginHorizontal: 12, marginBottom: 12, borderRadius: theme.radius.md, padding: 14, borderWidth: 1, borderColor: theme.color.border, overflow: "hidden" },
-  previewFrameWrap: { height: 380, borderRadius: 8, overflow: "hidden", backgroundColor: "#f1f5f9", marginTop: 6 },
+  metaRow: { flexDirection: "row", paddingVertical: 6 },
+  metaLabel: { width: 100, fontSize: 11.5, color: theme.color.textMuted, fontWeight: "500" },
+  metaValue: { flex: 1, fontSize: 13.5, color: theme.color.textStrong, fontWeight: "500", lineHeight: 18 },
+  bodyText: { fontSize: 13.5, color: theme.color.textBody, lineHeight: 21 },
+  emptyText: { fontSize: 13, color: theme.color.textMuted, fontStyle: "italic", textAlign: "center", paddingVertical: 12 },
+
+  previewFrameWrap: { height: 420, borderRadius: theme.radius.md, overflow: "hidden", backgroundColor: theme.color.surfaceAlt, borderWidth: 1, borderColor: theme.color.borderSoft },
   previewFrame: { flex: 1 },
 
-  collapseHead: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  collapseChevron: { fontSize: 12, color: theme.color.textMuted },
-  historyRow: { flexDirection: "row", paddingVertical: 8, alignItems: "flex-start", gap: 10 },
-  historyDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: theme.color.primary, marginTop: 6 },
-  historyTitle: { fontSize: 13, fontWeight: "600", color: theme.color.text },
-  historyMeta: { fontSize: 11, color: theme.color.textMuted, marginTop: 2 },
-  historyNote: { fontSize: 12, color: theme.color.text, fontStyle: "italic", marginTop: 4, paddingLeft: 8, borderLeftWidth: 2, borderColor: theme.color.border },
+  historyBadge: { backgroundColor: theme.color.primary100, paddingHorizontal: 8, paddingVertical: 2, borderRadius: theme.radius.pill },
+  historyBadgeText: { fontSize: 11, fontWeight: "700", color: theme.color.primary },
+  collapseChevron: { fontSize: 12, color: theme.color.textMuted, fontWeight: "700" },
 
-  actionBarSafe: { backgroundColor: "#fff", borderTopWidth: 1, borderColor: theme.color.border },
-  actionBar: { flexDirection: "row", padding: 10, gap: 8 },
-  actionBtn: { flex: 1, paddingVertical: 12, borderRadius: theme.radius.md, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 6 },
-  actionBtnIcon: { color: "#fff", fontSize: 14, fontWeight: "800" },
-  actionBtnLabel: { color: "#fff", fontSize: 13, fontWeight: "600" },
+  historyRow: { flexDirection: "row", gap: 12 },
+  historyDotCol: { alignItems: "center", width: 16, paddingTop: 4 },
+  historyDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: theme.color.primary, borderWidth: 2, borderColor: theme.color.primary100 },
+  historyLine: { flex: 1, width: 2, backgroundColor: theme.color.borderSoft, marginTop: 4 },
+  historyTitle: { fontSize: 13.5, fontWeight: "600", color: theme.color.textStrong },
+  historyMeta: { fontSize: 11.5, color: theme.color.textMuted, marginTop: 2 },
+  historyNoteBox: { marginTop: 6, padding: 8, paddingLeft: 12, backgroundColor: theme.color.bgSubtle, borderLeftWidth: 3, borderLeftColor: theme.color.borderStrong, borderRadius: 4 },
+  historyNote: { fontSize: 12.5, color: theme.color.textBody, fontStyle: "italic", lineHeight: 18 },
+
+  // Action bar
+  actionBarSafe: { backgroundColor: theme.color.surface, borderTopWidth: 1, borderColor: theme.color.border, ...theme.shadow.md },
+  actionBar: { paddingHorizontal: 12, paddingVertical: 10, gap: 8 },
+  actionBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    borderRadius: theme.radius.md,
+    minWidth: 110,
+  },
+  actionBtnIcon: { color: "#fff", fontSize: 15, fontWeight: "800" },
+  actionBtnLabel: { color: "#fff", fontSize: 13, fontWeight: "700", letterSpacing: 0.3 },
 });

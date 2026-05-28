@@ -131,6 +131,7 @@ export type AllowedActions = {
   approve: boolean;
   reject: boolean;
   dispose: boolean;
+  forward: boolean;
   complete: boolean;
   mark_read: boolean;
   submit: boolean;
@@ -209,6 +210,7 @@ export type LetterAction =
   | "REJECT"
   | "RETURN_REVISION"
   | "DISPOSE"
+  | "FORWARD"
   | "COMPLETE"
   | "MARK_READ"
   | "ARCHIVE";
@@ -219,6 +221,8 @@ export type ActionPayload = {
   note?: string;
   target_user_id?: number | null;
   target_unit_id?: number | null;
+  signature_text?: string;
+  signature_image_b64?: string;
 };
 
 export async function performAction(p: ActionPayload): Promise<{ status: string; message: string }> {
@@ -229,6 +233,8 @@ export async function performAction(p: ActionPayload): Promise<{ status: string;
   if (p.note) params.append("note", p.note);
   if (p.target_user_id) params.append("target_user_id", String(p.target_user_id));
   if (p.target_unit_id) params.append("target_unit_id", String(p.target_unit_id));
+  if (p.signature_text) params.append("signature_text", p.signature_text);
+  if (p.signature_image_b64) params.append("signature_image_b64", p.signature_image_b64);
 
   const res = await http.post("/op/op.LetterAction.php", params.toString(), {
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
